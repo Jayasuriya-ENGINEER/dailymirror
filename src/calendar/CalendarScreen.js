@@ -1,11 +1,15 @@
 
-import React, { useState, useCallback, useMemo } from 'react';
+import React, {
+  useState,
+  useCallback,
+  useMemo,
+} from 'react';
 
 import {
   View,
   Text,
   StyleSheet,
-  FlatList,
+  ScrollView,
   TouchableOpacity,
   Image,
 } from 'react-native';
@@ -14,9 +18,26 @@ import { Calendar } from 'react-native-calendars';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
+import SpotifyMark from '../components/SpotifyMark';
 
-import { getEntries } from '../utils/storage';
+import {
+  getEntries,
+  getAllDayMoods,
+  getDateKey,
+} from '../utils/storage';
+
+import {
+  getMoodSticker,
+  getMoodName,
+  getMoodStyle,
+} from '../stickerpack/moodStickers';
+
 import useTheme from '../theme/useTheme';
+
+
+// --------------------------------------------------
+// HELPER FUNCTIONS
+// --------------------------------------------------
 
 const formatDate = (dateString) => {
   const [year, month, day] = dateString.split('-').map(Number);
@@ -38,68 +59,233 @@ const getAudios = (entry) =>
       }]
     : []);
 
+
+// --------------------------------------------------
+// MAIN CALENDAR SCREEN
+// --------------------------------------------------
+
 export default function CalendarScreen({ navigation }) {
-  const { colors } = useTheme();
+  const { colors, accent } = useTheme();
 
   const [selectedDate, setSelectedDate] = useState(
-    new Date().toLocaleDateString('en-CA')
+    () => getDateKey(new Date())
   );
 
   const [allEntries, setAllEntries] = useState([]);
 
-  const loadCalendarData = useCallback(async () => {
-    const entries = await getEntries();
+  const [dailyMoods, setDailyMoods] = useState({});
 
-    setAllEntries(entries);
+  const [moodStyle, setMoodStyle] = useState('cloud');
+
+
+
+  // --------------------------------------------------
+  // LOAD ENTRIES AND MOODS
+  // --------------------------------------------------
+
+  const loadCalendarData = useCallback(async () => {
+    try {
+      const [entries, moods, style] = await Promise.all([
+        getEntries(),
+        getAllDayMoods(),
+        getMoodStyle(),
+      ]);
+
+      setAllEntries(entries);
+      setDailyMoods(moods);
+      setMoodStyle(style);
+
+    } catch (error) {
+      console.error('Calendar loading error:', error);
+    }
   }, []);
 
+
+  // Refresh whenever calendar screen receives focus.
   useFocusEffect(
     useCallback(() => {
       loadCalendarData();
     }, [loadCalendarData])
   );
 
+
+  // --------------------------------------------------
+  // SELECTED DATE DATA
+  // --------------------------------------------------
+
   const dayEntries = useMemo(() => {
     return allEntries
-      .filter(entry => entry.date?.startsWith(selectedDate))
+      .filter(entry =>
+        entry.date &&
+        getDateKey(entry.date) === selectedDate
+      )
       .sort(
-        (a, b) => new Date(a.date) - new Date(b.date)
+        (a, b) =>
+          new Date(a.date) - new Date(b.date)
       );
   }, [allEntries, selectedDate]);
+
+
+  const selectedMoodId = dailyMoods[selectedDate] || null;
+
+  const selectedMoodSticker = selectedMoodId
+    ? getMoodSticker(selectedMoodId, moodStyle)
+    : null;
+
+  const selectedMoodName = selectedMoodId
+    ? getMoodName(selectedMoodId)
+    : null;
+
+
+  // --------------------------------------------------
+  // CALENDAR MARKINGS
+  // --------------------------------------------------
 
   const markedDates = useMemo(() => {
     const marks = {};
 
+    // Mark dates containing diary entries.
     allEntries.forEach(entry => {
       if (!entry.date) return;
 
-      const date = entry.date.split('T')[0];
+      const date = getDateKey(entry.date);
 
       marks[date] = {
+        ...marks[date],
         marked: true,
-        dotColor: colors.primary,
       };
     });
 
+    // Include mood-only days.
+    Object.keys(dailyMoods).forEach(date => {
+      marks[date] = {
+        ...marks[date],
+        hasMood: true,
+      };
+    });
+
+    // Highlight the selected date.
     marks[selectedDate] = {
       ...marks[selectedDate],
       selected: true,
-      selectedColor: colors.calendarSelected,
+      selectedColor: accent,
       selectedTextColor: '#FFFFFF',
     };
 
     return marks;
-  }, [allEntries, selectedDate, colors]);
+
+  }, [allEntries, dailyMoods, selectedDate, accent]);
+
+
+  // --------------------------------------------------
+  // CUSTOM CALENDAR DAY
+  // --------------------------------------------------
+
+  const renderCalendarDay = ({
+    date,
+    state,
+    marking,
+    onPress,
+    onLongPress,
+  }) => {
+    if (!date) return null;
+
+    const moodId = dailyMoods[date.dateString];
+
+    const moodImage = moodId
+      ? getMoodSticker(moodId, moodStyle)
+      : null;
+
+    const isSelected = Boolean(marking?.selected);
+
+    const isToday = state === 'today';
+
+    const isDisabled = state === 'disabled';
+
+    return (
+      <TouchableOpacity
+        activeOpacity={0.7}
+        disabled={isDisabled}
+        onPress={() => onPress?.(date)}
+        onLongPress={() => onLongPress?.(date)}
+        accessibilityRole="button"
+        accessibilityLabel={
+          `${date.dateString}${moodId ? `, ${getMoodName(moodId)}` : ''}`
+        }
+        style={styles.dayTouchable}
+      >
+        <View
+          style={[
+            styles.dayCircle,
+
+            isSelected && {
+              backgroundColor:
+              accent,
+            },
+
+            isToday && !isSelected && {
+              borderWidth: 1.5,
+              borderColor: accent,
+            },
+          ]}
+        >
+          {moodImage ? (
+            <Image
+              source={moodImage}
+              style={styles.calendarMoodSticker}
+              resizeMode="contain"
+            />
+          ) : (
+            <Text
+              style={[
+                styles.dayNumber,
+                {
+                  color: isDisabled
+                    ? colors.muted
+                    : isSelected
+                      ? '#FFFFFF'
+                      : colors.text,
+                },
+              ]}
+            >
+              {date.day}
+            </Text>
+          )}
+        </View>
+
+        {/* Small indicator for diary entries */}
+        {marking?.marked && (
+          <View
+            style={[
+              styles.entryDot,
+              {
+                backgroundColor: isSelected
+                  ? '#FFFFFF'
+                  : accent,
+              },
+            ]}
+          />
+        )}
+      </TouchableOpacity>
+    );
+  };
+
+
+  // --------------------------------------------------
+  // NAVIGATION
+  // --------------------------------------------------
 
   const handleDayPress = (day) => {
     setSelectedDate(day.dateString);
   };
+
 
   const openDiary = (entry) => {
     navigation.navigate('Viewscreen', {
       entryId: entry.id,
     });
   };
+
 
   const selectedDateLabel = formatDate(selectedDate)
     .toLocaleDateString('en-US', {
@@ -108,6 +294,11 @@ export default function CalendarScreen({ navigation }) {
       day: 'numeric',
       year: 'numeric',
     });
+
+
+  // --------------------------------------------------
+  // RENDER DIARY ENTRY
+  // --------------------------------------------------
 
   const renderEntry = ({ item }) => {
     const images = getImages(item);
@@ -126,7 +317,12 @@ export default function CalendarScreen({ navigation }) {
         onPress={() => openDiary(item)}
       >
         <View style={styles.cardTop}>
-          <Text style={[styles.noteTime, { color: colors.primary }]}>
+          <Text
+            style={[
+              styles.noteTime,
+              { color: accent },
+            ]}
+          >
             {new Date(item.date).toLocaleTimeString([], {
               hour: '2-digit',
               minute: '2-digit',
@@ -141,13 +337,17 @@ export default function CalendarScreen({ navigation }) {
         </View>
 
         <Text
-          style={[styles.noteText, { color: colors.text }]}
+          style={[
+            styles.noteText,
+            { color: colors.text },
+          ]}
           numberOfLines={3}
         >
           {item.text || 'Media diary'}
         </Text>
 
         <View style={styles.attachmentRow}>
+
           {images.length > 0 && (
             <View style={styles.attachmentItem}>
               <Ionicons
@@ -155,7 +355,13 @@ export default function CalendarScreen({ navigation }) {
                 size={16}
                 color={colors.textSecondary}
               />
-              <Text style={[styles.attachmentText, { color: colors.textSecondary }]}>
+
+              <Text
+                style={[
+                  styles.attachmentText,
+                  { color: colors.textSecondary },
+                ]}
+              >
                 {images.length}
               </Text>
             </View>
@@ -168,141 +374,255 @@ export default function CalendarScreen({ navigation }) {
                 size={16}
                 color={colors.textSecondary}
               />
-              <Text style={[styles.attachmentText, { color: colors.textSecondary }]}>
+
+              <Text
+                style={[
+                  styles.attachmentText,
+                  { color: colors.textSecondary },
+                ]}
+              >
                 {audios.length}
               </Text>
             </View>
           )}
 
           {item.spotifyUri && (
-            <Ionicons
-              name="logo-spotify"
-              size={17}
-              color="#1DB954"
-            />
+            <SpotifyMark size={17} />
           )}
 
           <View style={styles.viewHint}>
-            <Text style={[styles.viewHintText, { color: colors.primary }]}>
+            <Text
+              style={[
+                styles.viewHintText,
+                { color: accent },
+              ]}
+            >
               View diary
             </Text>
+
             <Ionicons
               name="arrow-forward"
               size={14}
-              color={colors.primary}
+              color={accent}
             />
           </View>
+
         </View>
       </TouchableOpacity>
     );
   };
 
+
+  // --------------------------------------------------
+  // MAIN UI
+  // --------------------------------------------------
+
   return (
     <SafeAreaView
-      style={[styles.container, { backgroundColor: colors.background }]}
+      style={[
+        styles.container,
+        { backgroundColor: colors.background },
+      ]}
       edges={['top', 'left', 'right']}
     >
+
+      <ScrollView
+        style={styles.pageScroll}
+        showsVerticalScrollIndicator={false}
+      >
+
+      {/* HEADER */}
+
       <View style={styles.header}>
-        <Text style={[styles.title, { color: colors.text }]}>
+        <Text
+          style={[
+            styles.title,
+            { color: colors.text },
+          ]}
+        >
           Calendar
         </Text>
 
-        <Text style={[styles.headerSubtitle, { color: colors.textSecondary }]}>
+        <Text
+          style={[
+            styles.headerSubtitle,
+            { color: colors.textSecondary },
+          ]}
+        >
           Your days, collected in one place.
         </Text>
       </View>
 
-      <View style={[
-        styles.calendarContainer,
-        { backgroundColor: colors.surface },
-      ]}>
+
+      {/* CALENDAR */}
+
+      <View
+        style={[
+          styles.calendarContainer,
+          { backgroundColor: colors.surface },
+        ]}
+      >
         <Calendar
           current={selectedDate}
           onDayPress={handleDayPress}
           markedDates={markedDates}
+          dayComponent={renderCalendarDay}
           enableSwipeMonths
+
           theme={{
             backgroundColor: colors.surface,
             calendarBackground: colors.surface,
+
             textSectionTitleColor: colors.textSecondary,
-            selectedDayBackgroundColor: colors.calendarSelected,
+
+            selectedDayBackgroundColor: accent,
+
             selectedDayTextColor: '#FFFFFF',
+
             todayTextColor: colors.calendarToday,
+
             dayTextColor: colors.text,
+
             textDisabledColor: colors.muted,
-            dotColor: colors.primary,
-            selectedDotColor: '#FFFFFF',
-            arrowColor: colors.primary,
+
+            arrowColor: accent,
+
             monthTextColor: colors.text,
+
             textMonthFontWeight: 'bold',
-            textDayFontSize: 15,
+
+            textDayHeaderFontWeight: '600',
+
+            textDayHeaderFontSize: 13,
+
             textMonthFontSize: 19,
           }}
         />
       </View>
 
-      {/* Selected date preview panel */}
-      <View style={[
-        styles.entriesContainer,
-        { backgroundColor: colors.background },
-      ]}>
+
+      {/* SELECTED DATE PANEL */}
+
+      <View
+        style={[
+          styles.entriesContainer,
+          { backgroundColor: colors.background },
+        ]}
+      >
+
         <View style={styles.panelHeader}>
+
           <View style={{ flex: 1 }}>
-            <Text style={[styles.subtitle, { color: colors.text }]}>
+            <Text
+              style={[
+                styles.subtitle,
+                { color: colors.text },
+              ]}
+            >
               {selectedDateLabel}
             </Text>
 
-            <Text style={[
-              styles.entryCount,
-              { color: colors.textSecondary },
-            ]}>
-              {dayEntries.length} {dayEntries.length === 1 ? 'memory' : 'memories'}
+            <Text
+              style={[
+                styles.entryCount,
+                { color: colors.textSecondary },
+              ]}
+            >
+              {dayEntries.length}{' '}
+              {dayEntries.length === 1
+                ? 'memory'
+                : 'memories'}
             </Text>
           </View>
 
-          <View style={[
-            styles.panelIndicator,
-            { backgroundColor: colors.surfaceSecondary },
-          ]}>
-            <Ionicons
-              name="chevron-up"
-              size={18}
-              color={colors.textSecondary}
-            />
-          </View>
+
+          {/* SELECTED DAY MOOD */}
+
+          {selectedMoodId && selectedMoodSticker && (
+            <View style={styles.selectedMoodContainer}>
+              <Image
+                source={selectedMoodSticker}
+                style={styles.selectedMoodImage}
+                resizeMode="contain"
+              />
+
+              <Text
+                style={[
+                  styles.selectedMoodName,
+                  { color: colors.textSecondary },
+                ]}
+              >
+                {selectedMoodName}
+              </Text>
+            </View>
+          )}
+
         </View>
 
-        <FlatList
-          data={dayEntries}
-          keyExtractor={(item) => String(item.id)}
-          renderItem={renderEntry}
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.listContent}
-          ListEmptyComponent={
+
+        {/* DIARY ENTRIES */}
+
+        <View style={styles.listContent}>
+          {dayEntries.length === 0 ? (
             <View style={styles.emptyContainer}>
               <Ionicons
-                name="book-outline"
+                name={
+                  selectedMoodId
+                    ? 'happy-outline'
+                    : 'book-outline'
+                }
                 size={34}
                 color={colors.muted}
               />
 
-              <Text style={[styles.emptyTitle, { color: colors.text }]}>
-                No memories yet
+              <Text
+                style={[
+                  styles.emptyTitle,
+                  { color: colors.text },
+                ]}
+              >
+                {selectedMoodId
+                  ? 'Mood recorded'
+                  : 'No memories yet'}
               </Text>
 
-              <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
-                Nothing was written on this day.
+              <Text
+                style={[
+                  styles.emptyText,
+                  { color: colors.textSecondary },
+                ]}
+              >
+                {selectedMoodId
+                  ? `You marked this day as ${selectedMoodName}.`
+                  : 'Nothing was written on this day.'}
               </Text>
             </View>
-          }
-        />
+          ) : dayEntries.map(item => (
+            <React.Fragment key={String(item.id)}>
+              {renderEntry({ item })}
+            </React.Fragment>
+          ))}
+        </View>
+
       </View>
+
+      </ScrollView>
     </SafeAreaView>
   );
 }
 
+
+// --------------------------------------------------
+// STYLES
+// --------------------------------------------------
+
 const styles = StyleSheet.create({
+
   container: {
+    flex: 1,
+  },
+
+  pageScroll: {
     flex: 1,
   },
 
@@ -322,14 +642,53 @@ const styles = StyleSheet.create({
     marginTop: 5,
   },
 
+
+  // Calendar
+
   calendarContainer: {
     marginHorizontal: 12,
     borderRadius: 16,
     overflow: 'hidden',
+    paddingBottom: 5,
   },
 
+  dayTouchable: {
+    width: 42,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  dayCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  dayNumber: {
+    fontSize: 14,
+    fontWeight: '500',
+  },
+
+  calendarMoodSticker: {
+    width: 34,
+    height: 34,
+  },
+
+  entryDot: {
+    position: 'absolute',
+    bottom: 0,
+    width: 4,
+    height: 4,
+    borderRadius: 2,
+  },
+
+
+  // Selected date panel
+
   entriesContainer: {
-    flex: 1,
     marginTop: 15,
     paddingHorizontal: 20,
     paddingTop: 15,
@@ -351,13 +710,24 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
 
-  panelIndicator: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+  selectedMoodContainer: {
     alignItems: 'center',
     justifyContent: 'center',
+    marginRight: 12,
   },
+
+  selectedMoodImage: {
+    width: 42,
+    height: 42,
+  },
+
+  selectedMoodName: {
+    fontSize: 10,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+
+  // Diary cards
 
   listContent: {
     paddingBottom: 25,
@@ -416,6 +786,9 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
 
+
+  // Empty state
+
   emptyContainer: {
     alignItems: 'center',
     paddingVertical: 35,
@@ -430,5 +803,7 @@ const styles = StyleSheet.create({
   emptyText: {
     fontSize: 13,
     marginTop: 6,
+    textAlign: 'center',
   },
+
 });

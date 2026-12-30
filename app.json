@@ -13,6 +13,7 @@
       }
     },
     "android": {
+      "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -32,11 +33,18 @@
       "expo-sharing",
       "react-native-zip-archive",
       [
+        "expo-notifications",
+        {
+          "enableRemoteNotifications": false
+        }
+      ],
+      [
         "expo-audio",
         {
           "microphonePermission": "Allow mydairy to access your microphone to record audio for your diary entries."
         }
-      ]
+      ],
+      "expo-secure-store"
     ]
   }
 }

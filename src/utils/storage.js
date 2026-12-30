@@ -3,6 +3,63 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
 
 const STORAGE_KEY = '@daily_mirror_entries';
+const PROFILE_PHOTO_KEY = '@daily_mirror_profile_photo';
+const APP_FIRST_LAUNCH_KEY = '@daily_mirror_first_launch_at';
+const MOOD_HINT_DISMISSED_KEY = '@daily_mirror_mood_hint_dismissed';
+
+export const getOrCreateAppFirstLaunchAt = async () => {
+  try {
+    const saved = await AsyncStorage.getItem(APP_FIRST_LAUNCH_KEY);
+    if (saved && Number.isFinite(Number(saved))) return Number(saved);
+
+    const firstLaunchAt = Date.now();
+    await AsyncStorage.setItem(APP_FIRST_LAUNCH_KEY, String(firstLaunchAt));
+    return firstLaunchAt;
+  } catch (error) {
+    console.error('Error loading first launch time:', error);
+    return Date.now();
+  }
+};
+
+export const getMoodHintDismissed = async () => {
+  try {
+    return (await AsyncStorage.getItem(MOOD_HINT_DISMISSED_KEY)) === 'true';
+  } catch (error) {
+    console.error('Error loading mood hint state:', error);
+    return true;
+  }
+};
+
+export const setMoodHintDismissed = async () => {
+  try {
+    await AsyncStorage.setItem(MOOD_HINT_DISMISSED_KEY, 'true');
+  } catch (error) {
+    console.error('Error saving mood hint state:', error);
+  }
+};
+
+export const getProfilePhoto = async () => {
+  try {
+    return await AsyncStorage.getItem(PROFILE_PHOTO_KEY);
+  } catch (error) {
+    console.error('Error loading profile photo:', error);
+    return null;
+  }
+};
+
+export const setProfilePhoto = async uri => {
+  try {
+    if (uri) {
+      await AsyncStorage.setItem(PROFILE_PHOTO_KEY, uri);
+    } else {
+      await AsyncStorage.removeItem(PROFILE_PHOTO_KEY);
+    }
+    return true;
+  } catch (error) {
+    console.error('Error saving profile photo:', error);
+    return false;
+  }
+};
 
 // Maximum attachments
 export const MAX_IMAGES = 7;

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -7,9 +7,12 @@ import {
   TouchableOpacity,
   Image,
   ActivityIndicator,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
+import SpotifyMark from '../components/SpotifyMark';
 import {
   useAudioPlayer,
   useAudioPlayerStatus,
@@ -21,26 +24,39 @@ import {
   getDayMood,
 } from '../utils/storage';
 import useTheme from '../theme/useTheme';
+import { openSpotifyLink } from '../utils/spotifyLinks';
 import {
   getMoodSticker,
-  getMoodName,
   getMoodStyle,
 } from '../stickerpack/moodStickers';
 
-// Backward compatibility with old entries
-const getImages = (entry) =>
-  entry?.imageUris ||
-  (entry?.imageUri ? [entry.imageUri] : []);
+// Keep legacy entries readable; their original media order was not stored.
+const getContentBlocks = entry => {
+  if (Array.isArray(entry?.contentBlocks) && entry.contentBlocks.length > 0) {
+    const blocks = [...entry.contentBlocks];
+    if (entry.spotifyUri && !blocks.some(block => block.type === 'spotify')) {
+      blocks.push({ id: 'legacy_spotify', type: 'spotify', uri: entry.spotifyUri });
+    }
+    return blocks;
+  }
 
-const getAudios = (entry) =>
-  entry?.audioAttachments ||
-  (entry?.audioUri
-    ? [{
-        id: 'legacy_audio',
-        name: 'Audio attachment',
-        uri: entry.audioUri,
-      }]
+  const blocks = [];
+  if (entry?.text) blocks.push({ id: 'legacy_text', type: 'text', text: entry.text });
+  const images = entry?.imageUris || (entry?.imageUri ? [entry.imageUri] : []);
+  images.forEach((uri, index) => blocks.push({
+    id: `legacy_image_${index}`,
+    type: 'image',
+    uri,
+  }));
+  const audios = entry?.audioAttachments || (entry?.audioUri
+    ? [{ id: 'legacy_audio', name: 'Audio attachment', uri: entry.audioUri }]
     : []);
+  audios.forEach(audio => blocks.push({ ...audio, type: 'audio' }));
+  if (entry?.spotifyUri) {
+    blocks.push({ id: 'legacy_spotify', type: 'spotify', uri: entry.spotifyUri });
+  }
+  return blocks;
+};
 
 const formatDate = (dateString) => {
   const [year, month, day] = dateString.split('-').map(Number);
@@ -118,7 +134,7 @@ function AudioAttachment({ audio, colors }) {
 }
 
 export default function Viewscreen({ navigation, route }) {
-  const { colors } = useTheme();
+  const { colors, accent } = useTheme();
   const initialEntryId = route.params?.entryId;
 
   const [entries, setEntries] = useState([]);
@@ -126,6 +142,7 @@ export default function Viewscreen({ navigation, route }) {
   const [loading, setLoading] = useState(true);
   const [dailyMoodId, setDailyMoodId] = useState(null);
   const [moodStyle, setMoodStyle] = useState('cloud');
+  const [imageSizes, setImageSizes] = useState({});
 
   useEffect(() => {
     const loadEntries = async () => {
@@ -160,7 +177,7 @@ export default function Viewscreen({ navigation, route }) {
 
   const currentEntry = entries[currentIndex];
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     const loadMood = async () => {
       if (!currentEntry?.date) {
         setDailyMoodId(null);
@@ -183,10 +200,10 @@ export default function Viewscreen({ navigation, route }) {
     };
 
     loadMood();
-  }, [currentEntry?.date]);
+  }, [currentEntry?.date]));
 
-  const images = currentEntry ? getImages(currentEntry) : [];
-  const audios = currentEntry ? getAudios(currentEntry) : [];
+  const contentBlocks = currentEntry ? getContentBlocks(currentEntry) : [];
+  const moodId = dailyMoodId || currentEntry?.moodId;
 
   const previousEntry = () => {
     if (currentIndex > 0) {
@@ -214,9 +231,9 @@ export default function Viewscreen({ navigation, route }) {
     return (
       <SafeAreaView style={[
         styles.center,
-        { backgroundColor: colors.background },
+        { backgroundColor: colors.surface },
       ]}>
-        <ActivityIndicator color={colors.primary} />
+        <ActivityIndicator color={accent} />
       </SafeAreaView>
     );
   }
@@ -232,7 +249,7 @@ export default function Viewscreen({ navigation, route }) {
         </Text>
 
         <TouchableOpacity onPress={() => navigation.goBack()}>
-          <Text style={{ color: colors.primary, marginTop: 15 }}>
+          <Text style={{ color: accent, marginTop: 15 }}>
             Go back
           </Text>
         </TouchableOpacity>
@@ -255,7 +272,7 @@ export default function Viewscreen({ navigation, route }) {
     <SafeAreaView
       style={[
         styles.container,
-        { backgroundColor: colors.background },
+        { backgroundColor: colors.surface },
       ]}
       edges={['top', 'left', 'right']}
     >
@@ -286,11 +303,11 @@ export default function Viewscreen({ navigation, route }) {
           <Ionicons
             name="create-outline"
             size={20}
-            color={colors.primary}
+            color={accent}
           />
           <Text style={[
             styles.editText,
-            { color: colors.primary },
+            { color: accent },
           ]}>
             Edit
           </Text>
@@ -299,164 +316,123 @@ export default function Viewscreen({ navigation, route }) {
 
       <ScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={styles.editorContent}
       >
-        {/* Date */}
-        <Text style={[
-          styles.dateLabel,
-          { color: colors.textSecondary },
-        ]}>
-          {dateLabel}
-        </Text>
-
-        <Text style={[
-          styles.timeLabel,
-          { color: colors.muted },
-        ]}>
-          Written at {entryDate.toLocaleTimeString([], {
-            hour: '2-digit',
-            minute: '2-digit',
-          })}
-        </Text>
-
-        {/* Daily Mood Indicator */}
-        {dailyMoodId && (
-          <View
-            style={[
-              styles.moodContainer,
-              {
-                backgroundColor: colors.surfaceSecondary,
-                borderColor: colors.border,
-              },
-            ]}
-          >
-            <Image
-              source={getMoodSticker(dailyMoodId, moodStyle)}
-              style={styles.moodSticker}
-              resizeMode="contain"
-            />
-
-            <View style={styles.moodInfo}>
-              <Text
-                style={[
-                  styles.moodLabel,
-                  { color: colors.text },
-                ]}
-              >
-                {getMoodName(dailyMoodId)}
-              </Text>
-
-              <Text
-                style={[
-                  styles.moodSubtitle,
-                  { color: colors.textSecondary },
-                ]}
-              >
-                Today's mood
-              </Text>
-            </View>
-          </View>
-        )}
-
-        {/* Images */}
-        {images.length > 0 && (
-          <View style={styles.section}>
-            <View style={styles.sectionHeader}>
-              <Text style={[
-                styles.sectionTitle,
-                { color: colors.text },
-              ]}>
-                Photos
-              </Text>
-
-              <Text style={[
-                styles.sectionCount,
-                { color: colors.textSecondary },
-              ]}>
-                {images.length}
-              </Text>
-            </View>
-
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.imageGallery}
-            >
-              {images.map((uri, index) => (
-                <Image
-                  key={`${uri}_${index}`}
-                  source={{ uri }}
-                  style={styles.galleryImage}
-                  resizeMode="cover"
-                />
-              ))}
-            </ScrollView>
-          </View>
-        )}
-
-        {/* Audio */}
-        {audios.length > 0 && (
-          <View style={styles.section}>
-            <View style={styles.sectionHeader}>
-              <Text style={[
-                styles.sectionTitle,
-                { color: colors.text },
-              ]}>
-                Audio memories
-              </Text>
-
-              <Text style={[
-                styles.sectionCount,
-                { color: colors.textSecondary },
-              ]}>
-                {audios.length}
-              </Text>
-            </View>
-
-            {audios.map(audio => (
-              <AudioAttachment
-                key={audio.id}
-                audio={audio}
-                colors={colors}
-              />
-            ))}
-          </View>
-        )}
-
-        {/* Spotify attachment indicator */}
-        {currentEntry.spotifyUri && (
-          <View style={[
-            styles.spotifyCard,
-            { backgroundColor: colors.surface },
-          ]}>
-            <Ionicons
-              name="logo-spotify"
-              size={23}
-              color="#1DB954"
-            />
-
-            <Text style={{ color: colors.text, marginLeft: 10 }}>
-              Spotify track attached
+        <View style={styles.entryMetaRow}>
+          <View style={styles.entryDateGroup}>
+            <Text style={[styles.dateLabel, { color: colors.textSecondary }]}>
+              {dateLabel}
+            </Text>
+            <Text style={[styles.timeLabel, { color: colors.muted }]}>
+              Written at {entryDate.toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+              })}
             </Text>
           </View>
-        )}
 
-        {/* Diary text */}
-        <View style={styles.diarySection}>
-          <Text style={[
-            styles.sectionTitle,
-            { color: colors.text },
-          ]}>
-            Your thoughts
-          </Text>
-
-          <Text style={[
-            styles.diaryText,
-            { color: colors.text },
-          ]}>
-            {currentEntry.text || 'No written text in this entry.'}
-          </Text>
+          {moodId && (
+            <Image
+              source={getMoodSticker(moodId, moodStyle)}
+              style={styles.headerMoodSticker}
+              resizeMode="contain"
+            />
+          )}
         </View>
+
+        {currentEntry.title ? (
+          <Text style={[styles.diaryTitle, { color: colors.text }]}>
+            {currentEntry.title}
+          </Text>
+        ) : null}
+
+        {contentBlocks.map(block => {
+          if (block.type === 'text') {
+            return block.text ? (
+              <Text key={block.id} style={[styles.diaryText, { color: colors.text }]}>
+                {block.text}
+              </Text>
+            ) : null;
+          }
+
+          if (block.type === 'image') {
+            const size = imageSizes[block.uri];
+            const width = block.width || size?.width;
+            const height = block.height || size?.height;
+            const ratio = block.width && block.height
+              ? block.width / block.height
+              : width && height
+                ? width / height
+              : 1;
+            return (
+              <Image
+                key={block.id || block.uri}
+                source={{ uri: block.uri }}
+                style={[styles.diaryImage, { aspectRatio: ratio }]}
+                resizeMode="contain"
+                onLoad={({ nativeEvent }) => {
+                  if (block.width && block.height) return;
+                  const { width: imageWidth, height: imageHeight } = nativeEvent.source;
+                  setImageSizes(previous => ({
+                    ...previous,
+                    [block.uri]: { width: imageWidth, height: imageHeight },
+                  }));
+                }}
+              />
+            );
+          }
+
+          if (block.type === 'audio') {
+            return (
+              <AudioAttachment
+                key={block.id || block.uri}
+                audio={block}
+                colors={colors}
+              />
+            );
+          }
+
+          if (block.type === 'spotify') {
+            return (
+              <TouchableOpacity
+                key={block.id || block.uri}
+                accessibilityRole="button"
+                accessibilityLabel="Open Spotify link"
+                style={[styles.spotifyCard, { backgroundColor: colors.surface }]}
+                onPress={() => openSpotifyLink(block.uri).catch(() => {
+                  Alert.alert('Could not open Spotify', 'Check that this Spotify link is valid and try again.');
+                })}
+              >
+                <SpotifyMark size={25} />
+                <Text style={{ color: colors.text, marginLeft: 10, flex: 1 }}>
+                  Open Spotify link
+                </Text>
+                <Ionicons name="open-outline" size={18} color={colors.textSecondary} />
+              </TouchableOpacity>
+            );
+          }
+
+          return null;
+        })}
+
+        {/* Spotify attachment indicator */}
+        {currentEntry.spotifyUri && !contentBlocks.some(block => block.type === 'spotify') && (
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel="Open Spotify link"
+            style={[styles.spotifyCard, { backgroundColor: colors.surface }]}
+            onPress={() => openSpotifyLink(currentEntry.spotifyUri).catch(() => {
+              Alert.alert('Could not open Spotify', 'Check that this Spotify link is valid and try again.');
+            })}
+          >
+            <SpotifyMark size={23} />
+
+            <Text style={{ color: colors.text, marginLeft: 10, flex: 1 }}>
+              Open Spotify link
+            </Text>
+            <Ionicons name="open-outline" size={18} color={colors.textSecondary} />
+          </TouchableOpacity>
+        )}
 
         {/* Entry position */}
         <Text style={[
@@ -568,89 +544,43 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
 
-  scrollContent: {
-    paddingHorizontal: 20,
-    paddingTop: 25,
-    paddingBottom: 40,
+  editorContent: {
+    paddingHorizontal: 24,
+    paddingTop: 24,
+    paddingBottom: 44,
   },
 
   dateLabel: {
-    fontSize: 22,
-    fontWeight: '700',
+    fontSize: 13,
+    fontWeight: '600',
   },
 
   timeLabel: {
     fontSize: 12,
-    marginTop: 7,
+    marginTop: 5,
   },
 
-  moodContainer: {
+  entryMetaRow: {
+    minHeight: 60,
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 13,
-    borderRadius: 14,
-    borderWidth: 1,
-    marginTop: 22,
-    gap: 14,
+    justifyContent: 'space-between',
   },
 
-  moodSticker: {
-    width: 65,
-    height: 65,
-  },
-
-  moodInfo: {
+  entryDateGroup: {
     flex: 1,
-    justifyContent: 'center',
   },
 
-  moodLabel: {
-    fontSize: 16,
-    fontWeight: '700',
-  },
-
-  moodSubtitle: {
-    fontSize: 12,
-    marginTop: 4,
-  },
-
-  section: {
-    marginTop: 28,
-  },
-
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 13,
-    gap: 9,
-  },
-
-  sectionTitle: {
-    fontSize: 17,
-    fontWeight: '700',
-  },
-
-  sectionCount: {
-    fontSize: 12,
-  },
-
-  imageGallery: {
-    gap: 12,
-    paddingRight: 10,
-  },
-
-  galleryImage: {
-    width: 235,
-    height: 230,
-    borderRadius: 14,
-    backgroundColor: '#DDDDDD',
+  headerMoodSticker: {
+    width: 60,
+    height: 60,
+    marginLeft: 12,
   },
 
   audioCard: {
-    padding: 13,
-    borderRadius: 13,
-    marginBottom: 10,
-    borderWidth: 1,
+    padding: 11,
+    borderRadius: 14,
+    marginBottom: 18,
   },
 
   audioInfo: {
@@ -693,15 +623,25 @@ const styles = StyleSheet.create({
     marginTop: 20,
   },
 
-  diarySection: {
-    marginTop: 30,
+  diaryTitle: {
+    fontSize: 30,
+    lineHeight: 38,
+    fontWeight: '700',
+    marginTop: 28,
+    marginBottom: 22,
   },
 
   diaryText: {
-    fontSize: 17,
-    lineHeight: 29,
-    marginTop: 15,
-    letterSpacing: 0.2,
+    fontSize: 18,
+    lineHeight: 28,
+    marginBottom: 18,
+  },
+
+  diaryImage: {
+    width: '100%',
+    maxHeight: 520,
+    borderRadius: 4,
+    marginBottom: 22,
   },
 
   positionText: {

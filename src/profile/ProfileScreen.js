@@ -4,7 +4,10 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
-  Alert
+  Alert,
+  Image,
+  Modal,
+  ScrollView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -12,24 +15,80 @@ import { useFocusEffect } from '@react-navigation/native';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';
+import * as ImagePicker from 'expo-image-picker';
 import { zip, unzip } from 'react-native-zip-archive';
 
-import { getEntries, getAllDataString, overwriteAllData, getAssetsDir } from '../utils/storage';
+import {
+  copyAssetToApp,
+  deleteAsset,
+  getEntries,
+  getAllDataString,
+  getProfilePhoto,
+  overwriteAllData,
+  setProfilePhoto,
+  getAssetsDir,
+} from '../utils/storage';
+import useTheme from '../theme/useTheme';
+import WritingStreakCard from './WritingStreakCard';
+import {
+  getMoodSticker,
+  getMoodStyle,
+  MOOD_STICKER_PACKS,
+  setMoodStyle,
+} from '../stickerpack/moodStickers';
 
-export default function ProfileScreen() {
+export default function ProfileScreen({ navigation }) {
+  const { colors, accent } = useTheme();
   const [totalNotes, setTotalNotes] = useState(0);
   const [isExporting, setIsExporting] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
+  const [profilePhoto, setProfilePhotoState] = useState(null);
+  const [profileEntries, setProfileEntries] = useState([]);
+  const [moodStyle, setMoodStyleState] = useState('cloud');
+  const [showStickerPacks, setShowStickerPacks] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
       const loadStats = async () => {
-        const entries = await getEntries();
+        const [entries, savedPhoto] = await Promise.all([getEntries(), getProfilePhoto()]);
+        setProfileEntries(entries);
         setTotalNotes(entries.length);
+        setMoodStyleState(await getMoodStyle());
+        setProfilePhotoState(savedPhoto);
       };
       loadStats();
     }, [])
   );
+
+  const handleChooseProfilePhoto = async () => {
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.85,
+      });
+      if (result.canceled || !result.assets?.[0]?.uri) return;
+
+      const sourceUri = result.assets[0].uri;
+      const extension = sourceUri.split('?')[0].split('.').pop() || 'jpg';
+      const storedUri = await copyAssetToApp(sourceUri, extension);
+      if (!storedUri) throw new Error('Could not save this photo on your device.');
+
+      const previousPhoto = profilePhoto;
+      const saved = await setProfilePhoto(storedUri);
+      if (!saved) {
+        await deleteAsset(storedUri);
+        throw new Error('Could not save your profile photo. Please try again.');
+      }
+
+      setProfilePhotoState(storedUri);
+      if (previousPhoto && previousPhoto !== storedUri) await deleteAsset(previousPhoto);
+    } catch (error) {
+      console.error('Profile photo update failed:', error);
+      Alert.alert('Photo not updated', error.message || 'Please try choosing another photo.');
+    }
+  };
 
   // --- EXPORT LOGIC (Using legacy FileSystem API) ---
   const handleExport = async () => {
@@ -229,6 +288,7 @@ export default function ProfileScreen() {
                 if (success) {
                   Alert.alert("Success", "Data imported successfully!");
                   const entries = await getEntries();
+                  setProfileEntries(entries);
                   setTotalNotes(entries.length);
                 } else {
                   throw new Error("Failed to save imported data");
@@ -258,58 +318,218 @@ export default function ProfileScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={[styles.container, { backgroundColor: colors.background }]}>
+      <ScrollView contentContainerStyle={styles.profileContent} showsVerticalScrollIndicator={false}>
       <View style={styles.header}>
-        <Text style={styles.title}>Profile</Text>
+        <Text style={[styles.title, { color: colors.text }]}>Profile</Text>
       </View>
 
-      <View style={styles.statsCard}>
-        <View style={styles.avatarCircle}>
-          <Ionicons name="person" size={40} color="#FFF" />
-        </View>
+      <View style={[styles.statsCard, { backgroundColor: colors.surface }]}>
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel={profilePhoto ? 'Change profile photo' : 'Add profile photo'}
+          onPress={handleChooseProfilePhoto}
+          activeOpacity={0.8}
+          style={[styles.avatarCircle, { backgroundColor: accent }]}
+        >
+          {profilePhoto ? (
+            <Image source={{ uri: profilePhoto }} style={styles.avatarImage} resizeMode="cover" />
+          ) : (
+            <Ionicons name="person" size={38} color={colors.primaryText} />
+          )}
+          <View style={[styles.avatarEditBadge, { backgroundColor: colors.surface, borderColor: colors.surface }]}>
+            <Ionicons name="camera" size={13} color={accent} />
+          </View>
+        </TouchableOpacity>
         <View style={styles.statsInfo}>
-          <Text style={styles.statsName}>My Diary</Text>
-          <Text style={styles.statsSubtext}>Total Notes: {totalNotes}</Text>
+          <Text style={[styles.statsName, { color: colors.text }]}>My Diary</Text>
+          <Text style={[styles.statsSubtext, { color: colors.textSecondary }]}>Total Notes: {totalNotes}</Text>
+          <TouchableOpacity onPress={handleChooseProfilePhoto} activeOpacity={0.75}>
+            <Text style={[styles.photoAction, { color: accent }]}>
+              {profilePhoto ? 'Change photo' : 'Add a profile photo'}
+            </Text>
+          </TouchableOpacity>
         </View>
       </View>
 
+      <WritingStreakCard entries={profileEntries} style={styles.profileStreakCard} />
+
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Data & Backup</Text>
-
-        <TouchableOpacity style={styles.row} onPress={handleExport} disabled={isExporting}>
+        <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>Personalize</Text>
+        <TouchableOpacity
+          style={[styles.row, { backgroundColor: colors.surface, borderColor: colors.border }]}
+          onPress={() => setShowStickerPacks(true)}
+          activeOpacity={0.75}
+        >
           <View style={styles.rowLeft}>
-            <Ionicons name="cloud-download-outline" size={24} color="#333" />
-            <Text style={styles.rowText}>{isExporting ? "Exporting..." : "Export Backup (ZIP)"}</Text>
+            <Image
+              source={getMoodSticker('001', moodStyle)}
+              style={styles.packButtonSticker}
+              resizeMode="contain"
+            />
+            <View style={styles.ritualRowCopy}>
+              <Text style={[styles.rowText, { color: colors.text }]}>Mood Sticker Pack</Text>
+              <Text style={[styles.ritualSubtitle, { color: colors.textSecondary }]}>
+                Currently using {MOOD_STICKER_PACKS.find(pack => pack.id === moodStyle)?.name || 'Cloud'} stickers
+              </Text>
+            </View>
           </View>
-          <Ionicons name="chevron-forward" size={20} color="#CCC" />
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.row} onPress={handleImport} disabled={isImporting}>
-          <View style={styles.rowLeft}>
-            <Ionicons name="cloud-upload-outline" size={24} color="#333" />
-            <Text style={styles.rowText}>{isImporting ? "Importing..." : "Import Backup (ZIP)"}</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={20} color="#CCC" />
+          <Ionicons name="chevron-forward" size={20} color={colors.muted} />
         </TouchableOpacity>
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Security</Text>
+        <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>Writing habit</Text>
+
+        <TouchableOpacity
+          style={[styles.row, { backgroundColor: colors.surface, borderColor: colors.border }]}
+          onPress={() => navigation.navigate('NotificationManagement')}
+          activeOpacity={0.75}
+        >
+          <View style={styles.rowLeft}>
+            <Ionicons name="notifications-outline" size={24} color={accent} />
+            <View style={styles.ritualRowCopy}>
+              <Text style={[styles.rowText, { color: colors.text }]}>Notification Management</Text>
+              <Text style={[styles.ritualSubtitle, { color: colors.textSecondary }]}>
+                Manage morning quotes and evening reminders
+              </Text>
+            </View>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color={colors.muted} />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.row, { backgroundColor: colors.surface, borderColor: colors.border }]}
+          onPress={() => navigation.navigate('DailyQuotes')}
+          activeOpacity={0.75}
+        >
+          <View style={styles.rowLeft}>
+            <Ionicons name="sparkles-outline" size={24} color={accent} />
+            <View style={styles.ritualRowCopy}>
+              <Text style={[styles.rowText, { color: colors.text }]}>Daily Quotes</Text>
+              <Text style={[styles.ritualSubtitle, { color: colors.textSecondary }]}>
+                A thought and writing prompt for today
+              </Text>
+            </View>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color={colors.muted} />
+        </TouchableOpacity>
+      </View>
+
+      <View style={styles.section}>
+        <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>Data & Backup</Text>
+
+        <TouchableOpacity style={[styles.row, { backgroundColor: colors.surface, borderColor: colors.border }]} onPress={handleExport} disabled={isExporting}>
+          <View style={styles.rowLeft}>
+            <Ionicons name="cloud-download-outline" size={24} color={accent} />
+            <Text style={[styles.rowText, { color: colors.text }]}>{isExporting ? "Exporting..." : "Export Backup (ZIP)"}</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color={colors.muted} />
+        </TouchableOpacity>
+
+        <TouchableOpacity style={[styles.row, { backgroundColor: colors.surface, borderColor: colors.border }]} onPress={handleImport} disabled={isImporting}>
+          <View style={styles.rowLeft}>
+            <Ionicons name="cloud-upload-outline" size={24} color={accent} />
+            <Text style={[styles.rowText, { color: colors.text }]}>{isImporting ? "Importing..." : "Import Backup (ZIP)"}</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color={colors.muted} />
+        </TouchableOpacity>
+      </View>
+
+      <View style={styles.section}>
+        <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>Security</Text>
         
-        <TouchableOpacity style={styles.row} onPress={() => Alert.alert("Coming Soon", "Passcode lock will be added soon.")}>
+        <TouchableOpacity
+          style={[styles.row, { backgroundColor: colors.surface, borderColor: colors.border }]}
+          onPress={() => navigation.navigate('PasscodeLock')}
+        >
           <View style={styles.rowLeft}>
-            <Ionicons name="lock-closed-outline" size={24} color="#333" />
-            <Text style={styles.rowText}>Passcode Lock</Text>
+            <Ionicons name="lock-closed-outline" size={24} color={accent} />
+            <View style={styles.ritualRowCopy}>
+              <Text style={[styles.rowText, { color: colors.text }]}>Passcode Lock</Text>
+              <Text style={[styles.ritualSubtitle, { color: colors.textSecondary }]}>
+                Lock this diary on your device
+              </Text>
+            </View>
           </View>
-          <Ionicons name="chevron-forward" size={20} color="#CCC" />
+          <Ionicons name="chevron-forward" size={20} color={colors.muted} />
         </TouchableOpacity>
       </View>
+      </ScrollView>
+
+      <Modal
+        visible={showStickerPacks}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowStickerPacks(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.packModal, { backgroundColor: colors.surface }]}>
+            <View style={styles.packModalHeader}>
+              <View>
+                <Text style={[styles.packModalTitle, { color: colors.text }]}>Mood Sticker Pack</Text>
+                <Text style={[styles.packModalSubtitle, { color: colors.textSecondary }]}>Choose the style you like</Text>
+              </View>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Close sticker packs"
+                onPress={() => setShowStickerPacks(false)}
+                style={styles.closeButton}
+              >
+                <Ionicons name="close" size={22} color={colors.textSecondary} />
+              </TouchableOpacity>
+            </View>
+            <ScrollView showsVerticalScrollIndicator={false}>
+              {MOOD_STICKER_PACKS.map(pack => {
+                const selected = moodStyle === pack.id;
+                return (
+                  <TouchableOpacity
+                    key={pack.id}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    onPress={async () => {
+                      const saved = await setMoodStyle(pack.id);
+                      if (!saved) {
+                        Alert.alert('Could not save sticker pack', 'Please try again.');
+                        return;
+                      }
+                      setMoodStyleState(pack.id);
+                      setShowStickerPacks(false);
+                    }}
+                    style={[
+                      styles.packOption,
+                      { borderColor: selected ? accent : colors.border },
+                      selected && { backgroundColor: colors.surfaceSecondary },
+                    ]}
+                  >
+                    <Image source={getMoodSticker('001', pack.id)} style={styles.packPreview} resizeMode="contain" />
+                    <Text style={[styles.packName, { color: colors.text }]}>{pack.name}</Text>
+                    <View style={styles.packSamples}>
+                      {['002', '004', '006'].map(moodId => (
+                        <Image
+                          key={moodId}
+                          source={getMoodSticker(moodId, pack.id)}
+                          style={styles.packSample}
+                          resizeMode="contain"
+                        />
+                      ))}
+                    </View>
+                    {selected && <Ionicons name="checkmark-circle" size={21} color={accent} />}
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#FAFAFA' },
+  profileContent: { paddingBottom: 24 },
+  profileStreakCard: { marginHorizontal: 20, marginBottom: 26 },
   header: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 20 },
   title: { fontSize: 28, fontWeight: 'bold', color: '#222' },
   
@@ -325,7 +545,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.05,
     shadowRadius: 5,
     elevation: 2,
-    marginBottom: 30,
+    marginBottom: 14,
   },
   avatarCircle: {
     width: 70,
@@ -335,10 +555,24 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     marginRight: 15,
+    overflow: 'visible',
+  },
+  avatarImage: { width: '100%', height: '100%', borderRadius: 35 },
+  avatarEditBadge: {
+    position: 'absolute',
+    right: -3,
+    bottom: -2,
+    width: 25,
+    height: 25,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
   },
   statsInfo: { flex: 1 },
   statsName: { fontSize: 20, fontWeight: 'bold', color: '#333', marginBottom: 5 },
   statsSubtext: { fontSize: 14, color: '#888' },
+  photoAction: { fontSize: 12, fontWeight: '600', marginTop: 8 },
 
   section: { marginBottom: 25 },
   sectionTitle: {
@@ -360,6 +594,33 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderColor: '#F0F0F0',
   },
-  rowLeft: { flexDirection: 'row', alignItems: 'center' },
+  rowLeft: { flexDirection: 'row', alignItems: 'center', flex: 1 },
   rowText: { fontSize: 16, color: '#333', marginLeft: 15 },
+  ritualRowCopy: { flex: 1 },
+  ritualSubtitle: { fontSize: 12, marginLeft: 15, marginTop: 4 },
+  packButtonSticker: { width: 38, height: 38, marginRight: 12 },
+  modalBackdrop: {
+    flex: 1,
+    justifyContent: 'center',
+    paddingHorizontal: 22,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+  },
+  packModal: { maxHeight: '82%', borderRadius: 22, padding: 20 },
+  packModalHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 },
+  packModalTitle: { fontSize: 20, fontWeight: '700' },
+  packModalSubtitle: { fontSize: 13, marginTop: 4 },
+  closeButton: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
+  packOption: {
+    minHeight: 68,
+    borderWidth: 1.5,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    marginBottom: 9,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  packPreview: { width: 42, height: 42 },
+  packName: { fontSize: 15, fontWeight: '600', marginLeft: 10, flex: 1 },
+  packSamples: { flexDirection: 'row', marginRight: 6 },
+  packSample: { width: 27, height: 27, marginLeft: 1 },
 });
